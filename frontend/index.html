@@ -1,98 +1,96 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>CaseZero | Mystery Investigation</title>
-    <link rel="stylesheet" href="style.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CaseZero – AI Mystery Game</title>
+  <link rel="stylesheet" href="style.css">
 </head>
-
 <body>
 
-    <header class="navbar">
-        <div class="logo">CASE<span>ZERO</span></div>
-        <nav>
-            <a href="#investigations">Investigations</a>
-            <a href="#suspects">Suspects</a>
-            <a href="#interrogation">Interrogation</a>
-        </nav>
-        <div class="status">● SYSTEM ONLINE</div>
+  <!-- LOGIN / REGISTER -->
+  <section id="auth-view" class="auth-wrap">
+    <div class="auth-card">
+      <h1>CASE<span>ZERO</span></h1>
+      <p class="tagline">Question the suspects. Follow the clues. Name the culprit.</p>
+
+      <div class="tabs">
+        <button id="tab-login" class="tab active" type="button">Log in</button>
+        <button id="tab-register" class="tab" type="button">Register</button>
+      </div>
+
+      <input id="auth-name" type="text" placeholder="Your name" maxlength="50" class="hidden">
+      <input id="auth-email" type="email" placeholder="Email">
+      <input id="auth-password" type="password" placeholder="Password (min 8 characters)">
+      <button id="auth-submit" class="primary" type="button">Log in</button>
+      <p id="auth-error" class="error"></p>
+    </div>
+  </section>
+
+  <!-- GAME -->
+  <section id="game-view" class="hidden">
+    <header class="topbar">
+      <div class="brand">CASE<span>ZERO</span></div>
+      <div class="user">
+        <span id="user-label"></span>
+        <button id="logout" type="button">Log out</button>
+      </div>
     </header>
 
-    <main>
-        <section class="hero">
-            <p class="eyebrow">INTELLIGENCE & INVESTIGATION SYSTEM</p>
-            <h1>Every mystery has<br>a <span>beginning.</span></h1>
-            <p class="hero-description">
-                Investigate cases, question suspects and discover
-                the truth behind every mystery.
-            </p>
-            <a href="#investigations" class="primary-button">
-                Explore Investigations
-            </a>
-        </section>
+    <main class="layout">
+      <!-- LEFT: case file -->
+      <aside class="panel">
+        <h2 id="case-title">Case file</h2>
+        <p id="case-description"></p>
+        <p class="muted" id="case-location"></p>
 
-        <section id="investigations" class="section">
-            <div class="section-heading">
-                <div>
-                    <p class="eyebrow">CASE MANAGEMENT</p>
-                    <h2>Investigations</h2>
-                </div>
-                <span class="counter" id="case-count">0 CASES</span>
-            </div>
+        <h3>Investigate a location</h3>
+        <div id="locations" class="chips"></div>
+        <p id="investigate-message" class="muted"></p>
 
-            <div id="investigation-list" class="case-grid"></div>
-        </section>
+        <h3>Evidence collected</h3>
+        <ul id="clues" class="clue-list"></ul>
+      </aside>
 
-        <section id="suspects" class="section">
-            <div class="section-heading">
-                <div>
-                    <p class="eyebrow">PEOPLE OF INTEREST</p>
-                    <h2>Suspects</h2>
-                </div>
-            </div>
+      <!-- CENTER: interrogation -->
+      <section class="panel center">
+        <h2>Suspects</h2>
+        <div id="suspects" class="suspects"></div>
 
-            <div id="suspect-list" class="suspect-grid"></div>
-        </section>
+        <h3 id="chat-title">Select a suspect to question</h3>
+        <div id="chat" class="chat"></div>
+        <div class="ask-row">
+          <input id="question" type="text" maxlength="300" placeholder="Ask your question…" disabled>
+          <button id="ask" class="primary" type="button" disabled>Ask</button>
+        </div>
+        <p id="ask-message" class="muted"></p>
+      </section>
 
-        <section id="interrogation" class="section interrogation">
-            <div>
-                <p class="eyebrow">INVESTIGATION ROOM</p>
-                <h2>Interrogate a suspect</h2>
-                <p class="muted">
-                    Select a suspect and ask questions to uncover
-                    information about the case.
-                </p>
-            </div>
+      <!-- RIGHT: hint, accusation, history, admin -->
+      <aside class="panel">
+        <h2>Need help?</h2>
+        <button id="hint-btn" type="button">Get a hint</button>
+        <p id="hint-text" class="hint"></p>
 
-            <div class="interrogation-panel">
-                <label for="suspect-select">Select suspect</label>
-                <select id="suspect-select">
-                    <option value="">Choose a suspect</option>
-                </select>
+        <h2>Final accusation</h2>
+        <select id="accuse-select"></select>
+        <button id="accuse-btn" class="danger" type="button">Accuse</button>
+        <div id="accuse-result" class="result"></div>
 
-                <label for="question">Your question</label>
-                <textarea id="question" placeholder="Ask the suspect a question..." rows="4"></textarea>
+        <h3>Your history</h3>
+        <ul id="history" class="history"></ul>
 
-                <button id="ask-button" class="primary-button">
-                    Ask Question
-                </button>
-
-                <div id="answer" class="answer">
-                    Your interrogation results will appear here.
-                </div>
-            </div>
-        </section>
+        <div id="admin-panel" class="admin hidden">
+          <h2>Admin: monitoring</h2>
+          <button id="admin-test" type="button">Send test alert</button>
+          <button id="admin-simulate" type="button">Simulate AI failure: OFF</button>
+          <button id="admin-metrics" type="button">Refresh metrics</button>
+          <pre id="admin-output"></pre>
+        </div>
+      </aside>
     </main>
+  </section>
 
-    <footer>
-        <div class="logo">CASE<span>ZERO</span></div>
-        <p>Think carefully. Question everything. Find the truth.</p>
-        <p>© 2026 CaseZero Project</p>
-    </footer>
-
-    <script src="script.js"></script>
+  <script src="script.js"></script>
 </body>
-
 </html>

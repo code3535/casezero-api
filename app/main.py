@@ -1,183 +1,91 @@
+import asyncio
+import logging
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import FastAPI, Request
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
-from app.data import cases, suspects, clues, solutions
-from app.models import AskRequest, InvestigateRequest, AccusationRequest
-from app.routers.investigations import router as investigations_router
+from app import alerts, models
+from app.database import Base, SessionLocal, engine
+from app.routers import admin, auth, game
+from app.seed import seed
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("casezero")
+
+FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
 
-# Shared investigation progress
-discovered_clues = []
+async def alert_loop():
+    """Re-checks the metrics every 30 seconds in the background."""
+    while True:
+        await asyncio.sleep(30)
+        try:
+            with SessionLocal() as db:
+                alerts.check_and_alert(db)
+        except Exception:
+            log.exception("alert check failed")
 
 
-# CREATE FASTAPI APP
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    Base.metadata.create_all(engine)
+    with SessionLocal() as db:
+        seed(db)
+    task = asyncio.create_task(alert_loop())
+    yield
+    task.cancel()
+
+
 app = FastAPI(
     title="CaseZero API",
-    description="Backend API for the CaseZero AI Mystery Game",
-    version="1.0.0"
+    description="Backend for the CaseZero AI Mystery Game",
+    version="2.0.0",
+    lifespan=lifespan,
 )
 
 
-# ALLOW FRONTEND TO COMMUNICATE WITH BACKEND
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
-        "http://127.0.0.1:5500",
-        "http://localhost:5500"
-    ],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    start = time.perf_counter()
+    response = await call_next(request)
+    duration_ms = int((time.perf_counter() - start) * 1000)
+    if request.url.path.startswith("/api"):
+        try:
+            with SessionLocal() as db:
+                db.add(
+                    models.RequestLog(
+                        path=request.url.path,
+                        status_code=response.status_code,
+                        duration_ms=duration_ms,
+                    )
+                )
+                db.commit()
+        except Exception:
+            log.exception("could not write request log")
+        if response.status_code >= 500:
+            log.error("server error %s on %s", response.status_code, request.url.path)
+    return response
 
 
-# REGISTER INVESTIGATION ROUTES
-app.include_router(investigations_router)
+@app.get("/health", tags=["Monitoring"])
+def health():
+    """Used by uptime checks: confirms the app is running and the database answers."""
+    try:
+        with SessionLocal() as db:
+            db.execute(text("SELECT 1"))
+        return {"status": "ok", "database": "ok"}
+    except Exception:
+        log.exception("database health check failed")
+        return {"status": "degraded", "database": "unreachable"}
 
 
-# HOME
-@app.get("/")
-def home():
-    return {
-        "message": "Welcome to CaseZero API!",
-        "status": "running"
-    }
+app.include_router(auth.router)
+app.include_router(game.router)
+app.include_router(admin.router)
 
-
-# CASE
-@app.get("/case")
-def get_case():
-    return cases[0]
-
-
-# SUSPECTS
-@app.get("/suspects")
-def get_suspects():
-    return suspects
-
-
-@app.get("/suspects/{suspect_id}")
-def get_suspect(suspect_id: int):
-    for suspect in suspects:
-        if suspect.suspect_id == suspect_id:
-            return suspect
-
-    raise HTTPException(
-        status_code=404,
-        detail="Suspect not found"
-    )
-
-
-# CLUES
-@app.get("/clues")
-def get_clues():
-    return clues
-
-
-@app.get("/clues/{clue_id}")
-def get_clue(clue_id: int):
-    for clue in clues:
-        if clue.clue_id == clue_id:
-            return clue
-
-    raise HTTPException(
-        status_code=404,
-        detail="Clue not found"
-    )
-
-
-# SUSPECT INTERROGATION
-@app.post("/ask")
-def ask_suspect(request: AskRequest):
-    suspect = None
-
-    for s in suspects:
-        if s.suspect_id == request.suspect_id:
-            suspect = s
-            break
-
-    if suspect is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Suspect not found"
-        )
-
-    answers = {
-        1: "I was attending a business meeting that night. I had nothing to do with the murder.",
-        2: "I left the office at 9 PM. I don't know what happened after that.",
-        3: "I was watching the security cameras. I didn't see anything unusual.",
-        4: "I was at home that night. I had no reason to visit the office."
-    }
-
-    return {
-        "suspect_id": suspect.suspect_id,
-        "suspect_name": suspect.name,
-        "question": request.question,
-        "answer": answers[suspect.suspect_id]
-    }
-
-
-# CLUE DISCOVERY
-@app.post("/investigate")
-def investigate(request: InvestigateRequest):
-    location = request.location.strip().lower()
-
-    for clue in clues:
-        if clue.found_at.strip().lower() == location:
-
-            if clue.clue_id in discovered_clues:
-                continue
-
-            discovered_clues.append(clue.clue_id)
-
-            return {
-                "message": "New clue discovered!",
-                "clue": clue
-            }
-
-    return {
-        "message": "No new clues found at this location."
-    }
-
-
-# DISCOVERED CLUES
-@app.get("/discovered-clues")
-def get_discovered_clues():
-    return [
-        clue for clue in clues
-        if clue.clue_id in discovered_clues
-    ]
-
-
-# FINAL ACCUSATION
-@app.post("/accuse")
-def accuse(request: AccusationRequest):
-    suspect = None
-
-    for s in suspects:
-        if s.suspect_id == request.suspect_id:
-            suspect = s
-            break
-
-    if suspect is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Suspect not found"
-        )
-
-    solution = solutions[cases[0].case_id]
-
-    if request.suspect_id == solution["culprit_id"]:
-        return {
-            "correct": True,
-            "message": "Congratulations! You solved the case!",
-            "suspect": suspect.name,
-            "motive": solution["motive"],
-            "explanation": solution["explanation"]
-        }
-
-    return {
-        "correct": False,
-        "message": "Incorrect accusation! The real culprit is still out there. Continue investigating."
-    }
+# The frontend is served by the same server: open http://127.0.0.1:8000/
+app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")

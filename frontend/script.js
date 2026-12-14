@@ -1,485 +1,284 @@
-
-// ==========================================
-// CASEZERO - FRONTEND / BACKEND CONNECTION
-// ==========================================
-
-const API_URL = "http://127.0.0.1:8000";
-
-// GLOBAL DATA
-let investigations = [];
+// CaseZero frontend. The backend serves this page, so API calls use relative URLs.
+const API = "/api";
+let token = localStorage.getItem("cz_token");
+let currentUser = null;
 let suspects = [];
-let clues = [];
-let selectedInvestigation = null;
+let selectedSuspect = null;
+let registerMode = false;
+let simulateOn = false;
 
+const $ = (id) => document.getElementById(id);
 
-// ==========================================
-// API HELPER
-// ==========================================
-
-async function apiRequest(endpoint, method = "GET", data = null) {
-    const options = {
-        method: method,
-        headers: {
-            "Content-Type": "application/json"
-        }
-    };
-
-    if (data !== null) {
-        options.body = JSON.stringify(data);
-    }
-
-    const response = await fetch(API_URL + endpoint, options);
-
-    if (!response.ok) {
-        const error = await response.json().catch(() => ({}));
-        throw new Error(error.detail || `Request failed: ${response.status}`);
-    }
-
-    return response.json();
+// ---------------------------------------------------------------- API helper
+async function api(path, method = "GET", body = null) {
+  const options = { method, headers: { "Content-Type": "application/json" } };
+  if (token) options.headers["Authorization"] = "Bearer " + token;
+  if (body) options.body = JSON.stringify(body);
+  const response = await fetch(API + path, options);
+  const data = await response.json().catch(() => ({}));
+  if (response.status === 401 && token) { logout(); throw new Error("Please log in again."); }
+  if (!response.ok) {
+    let detail = data.detail;
+    if (Array.isArray(detail)) detail = detail.map((d) => d.msg.replace("Value error, ", "")).join(". ");
+    throw new Error(detail || "Request failed (" + response.status + ")");
+  }
+  return data;
 }
 
-
-// ==========================================
-// GET HTML ELEMENTS
-// ==========================================
-
-const investigationList = document.getElementById("investigation-list");
-const suspectList = document.getElementById("suspect-list");
-const suspectSelect = document.getElementById("suspect-select");
-const questionInput = document.getElementById("question");
-const askButton = document.getElementById("ask-button");
-const answerBox = document.getElementById("answer");
-
-
-// ==========================================
-// DISPLAY MESSAGE
-// ==========================================
-
-function showMessage(element, message) {
-    if (element) {
-        element.textContent = message;
-    }
+// ---------------------------------------------------------------------- auth
+function setMode(register) {
+  registerMode = register;
+  $("tab-login").classList.toggle("active", !register);
+  $("tab-register").classList.toggle("active", register);
+  $("auth-name").classList.toggle("hidden", !register);
+  $("auth-submit").textContent = register ? "Create account" : "Log in";
+  $("auth-error").textContent = "";
 }
 
-
-// ==========================================
-// LOAD CASE FROM BACKEND
-// ==========================================
-
-async function loadCase() {
-    try {
-        const caseData = await apiRequest("/case");
-
-        selectedInvestigation = caseData;
-
-        if (investigationList) {
-            investigationList.innerHTML = "";
-
-            const card = document.createElement("div");
-            card.className = "case-card";
-
-            const title = document.createElement("h3");
-            title.textContent = caseData.title || caseData.name || "Current Investigation";
-
-            const description = document.createElement("p");
-            description.textContent = caseData.description || "Investigate the case and discover the truth.";
-
-            card.appendChild(title);
-            card.appendChild(description);
-
-            investigationList.appendChild(card);
-        }
-
-        const caseCount = document.getElementById("case-count");
-
-        if (caseCount) {
-            caseCount.textContent = "1 CASE";
-        }
-
-    } catch (error) {
-        console.error("Could not load case:", error);
-    }
+async function submitAuth() {
+  $("auth-error").textContent = "";
+  const email = $("auth-email").value.trim();
+  const password = $("auth-password").value;
+  try {
+    const result = registerMode
+      ? await api("/auth/register", "POST", { email, password, name: $("auth-name").value })
+      : await api("/auth/login", "POST", { email, password });
+    token = result.access_token;
+    localStorage.setItem("cz_token", token);
+    currentUser = result.user;
+    startGame();
+  } catch (err) {
+    $("auth-error").textContent = err.message;
+  }
 }
 
-
-// ==========================================
-// LOAD SUSPECTS FROM BACKEND
-// ==========================================
-
-async function loadSuspects() {
-    try {
-        suspects = await apiRequest("/suspects");
-
-        displaySuspects();
-
-    } catch (error) {
-        console.error("Could not load suspects:", error);
-    }
+function logout() {
+  token = null;
+  currentUser = null;
+  localStorage.removeItem("cz_token");
+  $("game-view").classList.add("hidden");
+  $("auth-view").classList.remove("hidden");
 }
 
-
-// ==========================================
-// DISPLAY SUSPECTS
-// ==========================================
-
-function displaySuspects() {
-    if (suspectList) {
-        suspectList.innerHTML = "";
-    }
-
-    if (suspectSelect) {
-        suspectSelect.innerHTML =
-            '<option value="">Choose a suspect</option>';
-    }
-
-    suspects.forEach(function (suspect) {
-        const id = suspect.suspect_id;
-
-        if (suspectList) {
-            const card = document.createElement("div");
-            card.className = "suspect-card";
-
-            const name = document.createElement("h3");
-            name.textContent = suspect.name;
-
-            const role = document.createElement("p");
-            role.textContent = suspect.role || "Suspect";
-
-            const description = document.createElement("p");
-            description.textContent = suspect.description || "";
-
-            const button = document.createElement("button");
-            button.className = "select-button";
-            button.textContent = "Select Suspect";
-
-            button.addEventListener("click", function () {
-                if (suspectSelect) {
-                    suspectSelect.value = id;
-                }
-
-                document.getElementById("interrogation")?.scrollIntoView({
-                    behavior: "smooth"
-                });
-            });
-
-            card.appendChild(name);
-            card.appendChild(role);
-            card.appendChild(description);
-            card.appendChild(button);
-
-            suspectList.appendChild(card);
-        }
-
-        if (suspectSelect) {
-            const option = document.createElement("option");
-
-            option.value = id;
-            option.textContent = suspect.name;
-
-            suspectSelect.appendChild(option);
-        }
-    });
+// ---------------------------------------------------------------------- game
+async function startGame() {
+  $("auth-view").classList.add("hidden");
+  $("game-view").classList.remove("hidden");
+  $("user-label").textContent = currentUser.name + " (" + currentUser.role + ")";
+  $("admin-panel").classList.toggle("hidden", currentUser.role !== "admin");
+  try {
+    const [caseData, suspectData, locations] = await Promise.all([
+      api("/case"), api("/suspects"), api("/locations"),
+    ]);
+    $("case-title").textContent = caseData.title;
+    $("case-description").textContent = caseData.description;
+    $("case-location").textContent = "Location: " + caseData.location;
+    suspects = suspectData;
+    renderSuspects();
+    renderLocations(locations);
+    await Promise.all([loadClues(), loadHistory()]);
+  } catch (err) {
+    alert(err.message);
+  }
 }
 
-
-// ==========================================
-// INTERROGATE SUSPECT
-// ==========================================
-
-if (askButton) {
-    askButton.addEventListener("click", async function () {
-        const suspectId = Number(suspectSelect?.value);
-        const question = questionInput?.value.trim();
-
-        if (!suspectId) {
-            showMessage(answerBox, "Please select a suspect first.");
-            return;
-        }
-
-        if (!question) {
-            showMessage(answerBox, "Please enter a question.");
-            return;
-        }
-
-        try {
-            askButton.disabled = true;
-            showMessage(answerBox, "The suspect is answering...");
-
-            const result = await apiRequest("/ask", "POST", {
-                suspect_id: suspectId,
-                question: question
-            });
-
-            showMessage(
-                answerBox,
-                `${result.suspect_name}: ${result.answer}`
-            );
-
-            questionInput.value = "";
-
-        } catch (error) {
-            console.error("Interrogation error:", error);
-            showMessage(answerBox, "Could not contact the backend: " + error.message);
-
-        } finally {
-            askButton.disabled = false;
-        }
-    });
+function renderLocations(locations) {
+  $("locations").innerHTML = "";
+  locations.forEach((loc) => {
+    const btn = document.createElement("button");
+    btn.textContent = loc;
+    btn.onclick = () => investigate(loc);
+    $("locations").appendChild(btn);
+  });
 }
 
-
-// ==========================================
-// CREATE INVESTIGATION SECTION
-// ==========================================
-
-function createInvestigationControls() {
-    let section = document.getElementById("investigation-tools");
-
-    if (section) return section;
-
-    section = document.createElement("section");
-    section.id = "investigation-tools";
-
-    section.innerHTML = `
-        <h2>Investigate Locations</h2>
-
-        <p>Select a location to search for clues.</p>
-
-        <select id="location-select">
-            <option value="">Choose a location</option>
-        </select>
-
-        <button id="investigate-button">Investigate</button>
-
-        <div id="investigation-result" class="answer">
-            Your discovered clues will appear here.
-        </div>
-
-        <h2>Discovered Clues</h2>
-
-        <div id="clue-list"></div>
-
-        <h2>Final Accusation</h2>
-
-        <p>Who do you think is responsible?</p>
-
-        <select id="accusation-select">
-            <option value="">Choose a suspect</option>
-        </select>
-
-        <button id="accuse-button">Make Final Accusation</button>
-
-        <div id="accusation-result" class="answer">
-            Your accusation result will appear here.
-        </div>
-    `;
-
-    document.querySelector("main")?.appendChild(section);
-
-    return section;
+async function investigate(location) {
+  try {
+    const result = await api("/investigate", "POST", { location });
+    $("investigate-message").textContent = result.message;
+    if (result.clue) await loadClues();
+  } catch (err) {
+    $("investigate-message").textContent = err.message;
+  }
 }
-
-
-// ==========================================
-// LOAD CLUES FROM BACKEND
-// ==========================================
 
 async function loadClues() {
-    try {
-        clues = await apiRequest("/clues");
-
-        const locationSelect = document.getElementById("location-select");
-
-        if (locationSelect) {
-            locationSelect.innerHTML =
-                '<option value="">Choose a location</option>';
-
-            const locations = [
-                ...new Set(
-                    clues.map(clue => clue.found_at).filter(Boolean)
-                )
-            ];
-
-            locations.forEach(function (location) {
-                const option = document.createElement("option");
-
-                option.value = location;
-                option.textContent = location;
-
-                locationSelect.appendChild(option);
-            });
-        }
-
-    } catch (error) {
-        console.error("Could not load clues:", error);
-    }
+  const clues = await api("/clues/discovered");
+  const list = $("clues");
+  list.innerHTML = "";
+  if (clues.length === 0) {
+    list.innerHTML = '<li class="muted">No evidence yet. Investigate a location.</li>';
+    return;
+  }
+  clues.forEach((c) => {
+    const li = document.createElement("li");
+    const title = document.createElement("strong");
+    title.textContent = c.title;
+    const desc = document.createElement("span");
+    desc.textContent = c.description;
+    li.append(title, desc);
+    list.appendChild(li);
+  });
 }
 
+// ------------------------------------------------------------- interrogation
+function renderSuspects() {
+  const box = $("suspects");
+  box.innerHTML = "";
+  $("accuse-select").innerHTML = "";
+  suspects.forEach((s) => {
+    const card = document.createElement("button");
+    card.className = "suspect";
+    card.id = "suspect-" + s.id;
+    const name = document.createElement("b");
+    name.textContent = s.name;
+    const occupation = document.createElement("small");
+    occupation.textContent = s.occupation;
+    const alibi = document.createElement("small");
+    alibi.textContent = "Alibi: " + s.alibi;
+    card.append(name, occupation, alibi);
+    card.onclick = () => selectSuspect(s);
+    box.appendChild(card);
 
-// ==========================================
-// INVESTIGATE LOCATION
-// ==========================================
-
-async function investigateLocation() {
-    const location = document.getElementById("location-select")?.value;
-    const resultBox = document.getElementById("investigation-result");
-
-    if (!location) {
-        showMessage(resultBox, "Please choose a location.");
-        return;
-    }
-
-    try {
-        const result = await apiRequest("/investigate", "POST", {
-            location: location
-        });
-
-        showMessage(
-            resultBox,
-            result.message +
-            (result.clue ? "\n" + JSON.stringify(result.clue, null, 2) : "")
-        );
-
-        await loadDiscoveredClues();
-
-    } catch (error) {
-        console.error("Investigation error:", error);
-        showMessage(resultBox, error.message);
-    }
+    const option = document.createElement("option");
+    option.value = s.id;
+    option.textContent = s.name;
+    $("accuse-select").appendChild(option);
+  });
 }
 
-
-// ==========================================
-// LOAD DISCOVERED CLUES
-// ==========================================
-
-async function loadDiscoveredClues() {
-    try {
-        const discovered = await apiRequest("/discovered-clues");
-
-        const clueList = document.getElementById("clue-list");
-
-        if (!clueList) return;
-
-        clueList.innerHTML = "";
-
-        if (discovered.length === 0) {
-            clueList.textContent = "No clues discovered yet.";
-            return;
-        }
-
-        discovered.forEach(function (clue) {
-            const card = document.createElement("div");
-            card.className = "suspect-card";
-
-            const title = document.createElement("h3");
-            title.textContent = clue.name || clue.title || `Clue ${clue.clue_id}`;
-
-            const description = document.createElement("p");
-            description.textContent = clue.description || "New clue discovered.";
-
-            card.appendChild(title);
-            card.appendChild(description);
-
-            clueList.appendChild(card);
-        });
-
-    } catch (error) {
-        console.error("Could not load discovered clues:", error);
-    }
+async function selectSuspect(s) {
+  selectedSuspect = s;
+  document.querySelectorAll(".suspect").forEach((el) => el.classList.remove("active"));
+  $("suspect-" + s.id).classList.add("active");
+  $("chat-title").textContent = "Questioning: " + s.name;
+  $("question").disabled = false;
+  $("ask").disabled = false;
+  $("chat").innerHTML = "";
+  try {
+    const past = await api("/conversations/" + s.id);
+    past.forEach((m) => { addBubble("you", m.question); addBubble("them", m.answer); });
+  } catch (err) { /* history is optional */ }
 }
 
-
-// ==========================================
-// FINAL ACCUSATION
-// ==========================================
-
-async function makeAccusation() {
-    const suspectId = Number(
-        document.getElementById("accusation-select")?.value
-    );
-
-    const resultBox = document.getElementById("accusation-result");
-
-    if (!suspectId) {
-        showMessage(resultBox, "Please select a suspect.");
-        return;
-    }
-
-    try {
-        const result = await apiRequest("/accuse", "POST", {
-            suspect_id: suspectId
-        });
-
-        if (result.correct) {
-            showMessage(
-                resultBox,
-                "CORRECT! " + result.message +
-                "\nSuspect: " + result.suspect +
-                "\nMotive: " + result.motive +
-                "\nExplanation: " + result.explanation
-            );
-        } else {
-            showMessage(resultBox, result.message);
-        }
-
-    } catch (error) {
-        console.error("Accusation error:", error);
-        showMessage(resultBox, error.message);
-    }
+function addBubble(who, text, note) {
+  const div = document.createElement("div");
+  div.className = "bubble " + who;
+  div.textContent = text;
+  if (note) {
+    const small = document.createElement("small");
+    small.textContent = note;
+    div.appendChild(small);
+  }
+  $("chat").appendChild(div);
+  $("chat").scrollTop = $("chat").scrollHeight;
 }
 
-
-// ==========================================
-// CONNECT BUTTONS
-// ==========================================
-
-function connectInvestigationButtons() {
-    document.getElementById("investigate-button")
-        ?.addEventListener("click", investigateLocation);
-
-    document.getElementById("accuse-button")
-        ?.addEventListener("click", makeAccusation);
-
-    const accusationSelect =
-        document.getElementById("accusation-select");
-
-    if (accusationSelect) {
-        suspects.forEach(function (suspect) {
-            const option = document.createElement("option");
-
-            option.value = suspect.suspect_id;
-            option.textContent = suspect.name;
-
-            accusationSelect.appendChild(option);
-        });
-    }
+async function askSuspect() {
+  const question = $("question").value.trim();
+  if (!selectedSuspect) return;
+  $("ask-message").textContent = "";
+  if (question.length < 3) { $("ask-message").textContent = "Type a question first."; return; }
+  addBubble("you", question);
+  $("question").value = "";
+  $("ask").disabled = true;
+  $("ask-message").textContent = selectedSuspect.name + " is thinking…";
+  try {
+    const result = await api("/ask", "POST", { suspect_id: selectedSuspect.id, question });
+    addBubble("them", result.answer, result.used_fallback ? "(standard answer: AI unavailable)" : null);
+    $("ask-message").textContent = "";
+  } catch (err) {
+    $("ask-message").textContent = err.message;
+  } finally {
+    $("ask").disabled = false;
+  }
 }
 
-
-// ==========================================
-// INITIALIZE APPLICATION
-// ==========================================
-
-async function initializeApp() {
-    try {
-        console.log("Connecting to CaseZero backend...");
-
-        await loadCase();
-        await loadSuspects();
-
-        createInvestigationControls();
-
-        await loadClues();
-        await loadDiscoveredClues();
-
-        connectInvestigationButtons();
-
-        console.log("CaseZero frontend initialized successfully!");
-
-    } catch (error) {
-        console.error("Application initialization failed:", error);
-    }
+// ---------------------------------------------------------------- hint/accuse
+async function getHint() {
+  $("hint-text").textContent = "Thinking…";
+  try {
+    const result = await api("/hint", "POST");
+    $("hint-text").textContent = result.hint;
+  } catch (err) {
+    $("hint-text").textContent = err.message;
+  }
 }
 
-initializeApp();
+async function accuse() {
+  const id = parseInt($("accuse-select").value, 10);
+  const box = $("accuse-result");
+  try {
+    const r = await api("/accuse", "POST", { suspect_id: id });
+    box.className = "result " + (r.correct ? "good" : "bad");
+    box.textContent = r.correct
+      ? r.message + " Culprit: " + r.suspect + ". Motive: " + r.motive + " " + r.explanation + " Score: " + r.score
+      : r.message;
+    await loadHistory();
+  } catch (err) {
+    box.className = "result bad";
+    box.textContent = err.message;
+  }
+}
+
+async function loadHistory() {
+  const rows = await api("/history");
+  const list = $("history");
+  list.innerHTML = "";
+  if (rows.length === 0) { list.innerHTML = '<li class="muted">No accusations yet.</li>'; return; }
+  rows.forEach((h) => {
+    const li = document.createElement("li");
+    li.className = h.correct ? "ok" : "bad";
+    li.textContent = h.date + " – " + h.suspect + " – " + (h.correct ? "correct, score " + h.score : "wrong");
+    list.appendChild(li);
+  });
+}
+
+// --------------------------------------------------------------------- admin
+async function showMetrics() {
+  try {
+    const data = await api("/admin/metrics");
+    simulateOn = data.simulate_ai_failure;
+    $("admin-simulate").textContent = "Simulate AI failure: " + (simulateOn ? "ON" : "OFF");
+    $("admin-output").textContent = data.metrics
+      .map((m) => m.category.toUpperCase() + " " + m.name + "\n  value: " + m.value +
+        "\n  alert when: " + m.threshold_text + "\n  breached: " + m.breached)
+      .join("\n\n");
+  } catch (err) { $("admin-output").textContent = err.message; }
+}
+
+async function testAlert() {
+  try {
+    const r = await api("/admin/test-alert", "POST");
+    $("admin-output").textContent = r.telegram_sent ? "Telegram message sent." : "Telegram NOT sent. Check .env.";
+  } catch (err) { $("admin-output").textContent = err.message; }
+}
+
+async function toggleSimulate() {
+  try {
+    await api("/admin/simulate-ai-failure", "POST", { enabled: !simulateOn });
+    await showMetrics();
+  } catch (err) { $("admin-output").textContent = err.message; }
+}
+
+// -------------------------------------------------------------------- wiring
+$("tab-login").onclick = () => setMode(false);
+$("tab-register").onclick = () => setMode(true);
+$("auth-submit").onclick = submitAuth;
+$("auth-password").addEventListener("keydown", (e) => { if (e.key === "Enter") submitAuth(); });
+$("logout").onclick = logout;
+$("ask").onclick = askSuspect;
+$("question").addEventListener("keydown", (e) => { if (e.key === "Enter") askSuspect(); });
+$("hint-btn").onclick = getHint;
+$("accuse-btn").onclick = accuse;
+$("admin-test").onclick = testAlert;
+$("admin-simulate").onclick = toggleSimulate;
+$("admin-metrics").onclick = showMetrics;
+
+(async function init() {
+  if (!token) return;
+  try {
+    currentUser = await api("/auth/me");
+    startGame();
+  } catch (err) { logout(); }
+})();

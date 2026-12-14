@@ -11,9 +11,9 @@ This document describes the team members and their responsibilities in developin
 **Responsibilities:**
 - Backend REST API development using FastAPI.
 - Implementation of investigation CRUD operations.
-- Token-based authentication.
+- Registration, login and token-based authentication.
 - Role-based authorization and user ownership checks.
-- Mock data implementation.
+- Database design, AI service, monitoring and alerting, automated tests.
 - API endpoint design and integration.
 - Backend testing and debugging.
 
